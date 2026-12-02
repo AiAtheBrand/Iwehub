@@ -1,0 +1,337 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  member
+  admin
+
+  @@map("user_role")
+}
+
+enum BookStatus {
+  draft
+  published
+
+  @@map("book_status")
+}
+
+enum FileStatus {
+  pending
+  uploading
+  scanning
+  ready
+  failed
+
+  @@map("file_status")
+}
+
+enum BookFormat {
+  epub
+  pdf
+  audio
+
+  @@map("book_format")
+}
+
+enum BookAccessType {
+  open
+  borrow
+  download
+
+  @@map("book_access_type")
+}
+
+enum ShelfStatus {
+  saved
+  reading
+  finished
+
+  @@map("shelf_status")
+}
+
+model User {
+  id              String    @id @default(uuid()) @db.Uuid
+  email           String    @unique
+  passwordHash    String    @map("password_hash")
+  displayName     String    @map("display_name")
+  role            UserRole  @default(member)
+  isActive        Boolean   @default(true) @map("is_active")
+  emailVerifiedAt DateTime? @map("email_verified_at") @db.Timestamptz(6)
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  refreshTokens   RefreshToken[]
+  createdBooks    Book[]            @relation("BookCreatedBy")
+  shelfItems      ShelfItem[]
+  readingProgress ReadingProgress[]
+  bookmarks       Bookmark[]
+  highlights      Highlight[]
+  reviews         Review[]
+  loans           Loan[]
+  readAccessLogs  ReadAccessLog[]
+  auditLogs       AuditLog[]        @relation("AuditActor")
+
+  @@map("users")
+}
+
+model RefreshToken {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  tokenHash String    @unique @map("token_hash")
+  familyId  String    @map("family_id") @db.Uuid
+  expiresAt DateTime  @map("expires_at") @db.Timestamptz(6)
+  revokedAt DateTime? @map("revoked_at") @db.Timestamptz(6)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([familyId])
+  @@map("refresh_tokens")
+}
+
+model Book {
+  id            String                   @id @default(uuid()) @db.Uuid
+  title         String
+  subtitle      String?
+  description   String?
+  isbn          String?                  @unique
+  publisher     String?
+  publishedYear Int?                     @map("published_year")
+  language      String                   @default("en")
+  pageCount     Int?                     @map("page_count")
+  format        BookFormat               @default(epub)
+  accessType    BookAccessType           @default(open) @map("access_type")
+  copiesTotal   Int                      @default(1) @map("copies_total")
+  status        BookStatus               @default(draft)
+  fileStatus    FileStatus               @default(pending) @map("file_status")
+  fileError     String?                  @map("file_error")
+  coverKey      String?                  @map("cover_key")
+  fileKey       String?                  @map("file_key")
+  fileSize      BigInt?                  @map("file_size")
+  fileChecksum  String?                  @map("file_checksum")
+  avgRating     Float                    @default(0) @map("avg_rating")
+  ratingCount   Int                      @default(0) @map("rating_count")
+  readCount     Int                      @default(0) @map("read_count")
+  searchVector  Unsupported("tsvector")? @map("search_vector")
+  createdById   String?                  @map("created_by") @db.Uuid
+  deletedAt     DateTime?                @map("deleted_at") @db.Timestamptz(6)
+  createdAt     DateTime                 @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime                 @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  createdBy       User?             @relation("BookCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  authors         BookAuthor[]
+  categories      BookCategory[]
+  shelfItems      ShelfItem[]
+  readingProgress ReadingProgress[]
+  bookmarks       Bookmark[]
+  highlights      Highlight[]
+  reviews         Review[]
+  loans           Loan[]
+  readAccessLogs  ReadAccessLog[]
+
+  @@index([status, deletedAt])
+  @@index([deletedAt])
+  @@index([fileChecksum])
+  @@map("books")
+}
+
+model Author {
+  id        String   @id @default(uuid()) @db.Uuid
+  name      String
+  bio       String?
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  books BookAuthor[]
+
+  @@index([name])
+  @@map("authors")
+}
+
+model BookAuthor {
+  bookId    String   @map("book_id") @db.Uuid
+  authorId  String   @map("author_id") @db.Uuid
+  position  Int      @default(0)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  book   Book   @relation(fields: [bookId], references: [id], onDelete: Cascade)
+  author Author @relation(fields: [authorId], references: [id], onDelete: Restrict)
+
+  @@id([bookId, authorId])
+  @@index([authorId])
+  @@map("book_authors")
+}
+
+model Category {
+  id        String   @id @default(uuid()) @db.Uuid
+  name      String
+  slug      String   @unique
+  parentId  String?  @map("parent_id") @db.Uuid
+  sortOrder Int      @default(0) @map("sort_order")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  parent   Category?      @relation("CategoryHierarchy", fields: [parentId], references: [id], onDelete: SetNull)
+  children Category[]     @relation("CategoryHierarchy")
+  books    BookCategory[]
+
+  @@index([parentId, sortOrder])
+  @@map("categories")
+}
+
+model BookCategory {
+  bookId     String   @map("book_id") @db.Uuid
+  categoryId String   @map("category_id") @db.Uuid
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  book     Book     @relation(fields: [bookId], references: [id], onDelete: Cascade)
+  category Category @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+
+  @@id([bookId, categoryId])
+  @@index([categoryId])
+  @@map("book_categories")
+}
+
+model ShelfItem {
+  id        String      @id @default(uuid()) @db.Uuid
+  userId    String      @map("user_id") @db.Uuid
+  bookId    String      @map("book_id") @db.Uuid
+  status    ShelfStatus @default(saved)
+  addedAt   DateTime    @default(now()) @map("added_at") @db.Timestamptz(6)
+  createdAt DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime    @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  book Book @relation(fields: [bookId], references: [id], onDelete: Restrict)
+
+  @@unique([userId, bookId])
+  @@index([userId, status])
+  @@map("shelf_items")
+}
+
+model ReadingProgress {
+  id              String   @id @default(uuid()) @db.Uuid
+  userId          String   @map("user_id") @db.Uuid
+  bookId          String   @map("book_id") @db.Uuid
+  location        String
+  percent         Float    @default(0)
+  clientUpdatedAt DateTime @map("client_updated_at") @db.Timestamptz(6)
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  book Book @relation(fields: [bookId], references: [id], onDelete: Restrict)
+
+  @@unique([userId, bookId])
+  @@index([userId, updatedAt(sort: Desc)])
+  @@map("reading_progress")
+}
+
+model Bookmark {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  bookId    String   @map("book_id") @db.Uuid
+  location  String
+  label     String?
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  book Book @relation(fields: [bookId], references: [id], onDelete: Restrict)
+
+  @@index([userId, bookId])
+  @@map("bookmarks")
+}
+
+model Highlight {
+  id            String   @id @default(uuid()) @db.Uuid
+  userId        String   @map("user_id") @db.Uuid
+  bookId        String   @map("book_id") @db.Uuid
+  locationRange String   @map("location_range")
+  text          String
+  note          String?
+  color         String   @default("yellow")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  book Book @relation(fields: [bookId], references: [id], onDelete: Restrict)
+
+  @@index([userId, bookId])
+  @@map("highlights")
+}
+
+model Review {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  bookId    String   @map("book_id") @db.Uuid
+  rating    Int
+  body      String?
+  isHidden  Boolean  @default(false) @map("is_hidden")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  book Book @relation(fields: [bookId], references: [id], onDelete: Restrict)
+
+  @@unique([userId, bookId])
+  @@index([bookId, isHidden])
+  @@map("reviews")
+}
+
+model Loan {
+  id         String    @id @default(uuid()) @db.Uuid
+  userId     String    @map("user_id") @db.Uuid
+  bookId     String    @map("book_id") @db.Uuid
+  borrowedAt DateTime  @default(now()) @map("borrowed_at") @db.Timestamptz(6)
+  dueAt      DateTime  @map("due_at") @db.Timestamptz(6)
+  returnedAt DateTime? @map("returned_at") @db.Timestamptz(6)
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt  DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  book Book @relation(fields: [bookId], references: [id], onDelete: Restrict)
+
+  @@index([userId, bookId])
+  @@index([bookId, returnedAt, dueAt])
+  @@map("loans")
+}
+
+model ReadAccessLog {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  bookId    String   @map("book_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  book Book @relation(fields: [bookId], references: [id], onDelete: Restrict)
+
+  @@index([userId, bookId])
+  @@index([bookId, createdAt])
+  @@map("read_access_logs")
+}
+
+model AuditLog {
+  id         String   @id @default(uuid()) @db.Uuid
+  actorId    String?  @map("actor_id") @db.Uuid
+  action     String
+  entityType String   @map("entity_type")
+  entityId   String   @map("entity_id")
+  before     Json?
+  after      Json?
+  ip         String?
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  actor User? @relation("AuditActor", fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([entityType, entityId])
+  @@index([actorId, createdAt])
+  @@map("audit_logs")
+}
