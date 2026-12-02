@@ -206,13 +206,17 @@ describe('Catalog, Signed Read URLs & Member Reading Isolation (e2e)', () => {
   });
 
   it('enforces idempotent progress sync, ignores stale timestamps, and marks >= 98% as finished on shelf', async () => {
+    const tStale = new Date(Date.now() - 120_000).toISOString();
+    const tNewer = new Date(Date.now() - 60_000).toISOString();
+    const tFinish = new Date(Date.now() - 10_000).toISOString();
+
     const newerRes = await request(app.getHttpServer())
       .put(`/api/v1/books/${openBookId}/progress`)
       .set('Authorization', `Bearer ${tokenMemberA}`)
       .send({
         location: 'epubcfi(/6/10!/4/8)',
         percent: 45,
-        clientUpdatedAt: '2026-12-01T12:00:00.000Z',
+        clientUpdatedAt: tNewer,
       });
     expect(newerRes.status).toBe(200);
     expect(newerRes.body.applied).toBe(true);
@@ -224,7 +228,7 @@ describe('Catalog, Signed Read URLs & Member Reading Isolation (e2e)', () => {
       .send({
         location: 'epubcfi(/6/2!/4/2)',
         percent: 10,
-        clientUpdatedAt: '2026-12-01T11:00:00.000Z',
+        clientUpdatedAt: tStale,
       });
     expect(staleRes.status).toBe(200);
     expect(staleRes.body.applied).toBe(false);
@@ -238,7 +242,7 @@ describe('Catalog, Signed Read URLs & Member Reading Isolation (e2e)', () => {
       .send({
         location: 'epubcfi(/6/40!/4/99)',
         percent: 99,
-        clientUpdatedAt: '2026-12-01T13:00:00.000Z',
+        clientUpdatedAt: tFinish,
       });
     expect(finishRes.status).toBe(200);
 
@@ -330,7 +334,7 @@ describe('Catalog, Signed Read URLs & Member Reading Isolation (e2e)', () => {
       .send({
         location: 'page:10',
         percent: 30,
-        clientUpdatedAt: '2026-12-01T15:00:00.000Z',
+        clientUpdatedAt: new Date(Date.now() - 5_000).toISOString(),
       });
 
     await db.book.update({
