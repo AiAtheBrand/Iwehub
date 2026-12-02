@@ -7,6 +7,7 @@
     "apps/web"
   ],
   "scripts": {
+    "dev": "node scripts/dev.mjs",
     "dev:api": "npm run dev --workspace=@iwehub/api",
     "dev:web": "npm run dev --workspace=@iwehub/web",
     "build": "npm run build --workspaces",

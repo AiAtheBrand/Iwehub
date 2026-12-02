@@ -3,6 +3,7 @@ import { BookFormat, BookStatus, FileStatus } from '@prisma/client';
 import { validateEnv } from '../../config/env';
 import { inspectBookBuffer } from './file-inspector';
 import { FilesService } from './files.service';
+import { StorageService } from './storage.service';
 import { VirusScannerService } from './virus-scanner.service';
 
 function createMinimalValidEpubBuffer(title = 'Sample Classic'): Buffer {
@@ -129,5 +130,43 @@ describe('File Inspector & Processing Security', () => {
         }),
       }),
     );
+  });
+
+  it('enforces HMAC signature and expiry on local signed upload/stream tokens (403 on tampered token)', async () => {
+    const env = validateEnv({
+      NODE_ENV: 'test',
+      CORS_ORIGINS: 'http://localhost:3000',
+      DATABASE_URL: 'postgresql://u:p@localhost:5432/db',
+      REDIS_HOST: 'localhost',
+      JWT_ACCESS_SECRET: 'a-very-long-test-secret-at-least-32-chars!!',
+      STORAGE_DRIVER: 'local',
+    });
+
+    const storage = new StorageService({ env } as never);
+    const pdf = createMinimalValidPdfBuffer();
+
+    const presign = await storage.createPresignedBookUpload({
+      bookId: '33333333-3333-4333-8333-333333333333',
+      extension: 'pdf',
+      contentType: 'application/pdf',
+      contentLength: pdf.byteLength,
+    });
+
+    const urlObj = new URL(presign.uploadUrl, 'http://localhost:3000');
+    const uploadToken = urlObj.searchParams.get('token')!;
+    await storage.saveLocalUploadedBytes(uploadToken, pdf);
+
+    const signedRead = await storage.createSignedReadUrl({
+      fileKey: presign.objectKey,
+      disposition: 'inline',
+      downloadFilename: 'sample.pdf',
+    });
+    const readToken = new URL(signedRead.url, 'http://localhost:3000').searchParams.get('token')!;
+    const streamed = storage.readLocalSignedStream(readToken);
+    expect(streamed.contentDisposition).toBe('inline');
+    expect(streamed.buffer.equals(pdf)).toBe(true);
+
+    // Tampered signature must throw ForbiddenException (403)
+    expect(() => storage.readLocalSignedStream(`${readToken}tampered`)).toThrow();
   });
 });

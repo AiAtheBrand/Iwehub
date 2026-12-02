@@ -1,5 +1,5 @@
 export const API_BASE_URL =
-  process.env.NEXT_PUBLIC_API_URL?.replace(/\/+$/, '') || 'http://localhost:4000/api/v1';
+  process.env.NEXT_PUBLIC_API_URL?.replace(/\/+$/, '') || '/api/v1';
 
 export interface ApiErrorShape {
   code: string;
@@ -70,11 +70,22 @@ export async function apiFetch<T>(
     headers.set('Authorization', `Bearer ${inMemoryAccessToken}`);
   }
 
-  let res = await fetch(url, {
-    ...options,
-    headers,
-    credentials: 'include',
-  });
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      ...options,
+      headers,
+      credentials: 'include',
+    });
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw err;
+    }
+    throw new ApiClientError(503, {
+      code: 'NETWORK_ERROR',
+      message: 'Unable to connect to the IweHub server. Please ensure the server is running and try again.',
+    });
+  }
 
   if (res.status === 401 && !options.skipAuthRefresh && !path.includes('/auth/')) {
     if (!refreshPromise) {

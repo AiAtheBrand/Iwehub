@@ -1,0 +1,10 @@
+# Netlify configuration for the IweHub Next.js + NestJS monorepo.
+# Builds `@iwehub/api` first (so the embedded NestJS serverless runtime is ready)
+# and then builds `@iwehub/web` as a Next.js App Router deployment.
+
+[build]
+  command = "npm run db:generate && npm run build"
+  publish = "apps/web/.next"
+
+[build.environment]
+  NODE_VERSION = "22"

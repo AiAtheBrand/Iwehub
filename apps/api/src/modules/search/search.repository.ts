@@ -84,6 +84,10 @@ export class PostgresSearchRepository implements SearchProvider {
     usedTrigramFallback: boolean;
     didYouMean: string | null;
   }> {
+    if (this.prisma.isFallbackMode) {
+      return this.searchFallbackStore(input);
+    }
+
     const trimmedQ = input.q?.trim() ?? '';
     const isbnCandidate = trimmedQ ? normalizeIsbnCandidate(trimmedQ) : null;
 
@@ -309,6 +313,35 @@ export class PostgresSearchRepository implements SearchProvider {
   async suggest(q: string): Promise<SuggestItem[]> {
     const trimmed = q.trim();
     if (!trimmed) return [];
+
+    if (this.prisma.isFallbackMode) {
+      const lower = trimmed.toLowerCase();
+      const store = this.prisma.fallbackStore;
+      const books = store.books
+        .filter(
+          (b) =>
+            b.deletedAt === null &&
+            b.status === 'published' &&
+            b.title.toLowerCase().includes(lower),
+        )
+        .slice(0, 5)
+        .map((b) => ({
+          type: 'book' as const,
+          id: b.id,
+          text: b.title,
+          subtitle: b.subtitle,
+        }));
+      const authors = store.authors
+        .filter((a) => a.name.toLowerCase().includes(lower))
+        .slice(0, 3)
+        .map((a) => ({
+          type: 'author' as const,
+          id: a.id,
+          text: a.name,
+        }));
+      return [...books, ...authors].slice(0, 8);
+    }
+
     const prefixPattern = `${trimmed}%`;
 
     const bookRows = await this.prisma.$queryRaw<
@@ -375,6 +408,34 @@ export class PostgresSearchRepository implements SearchProvider {
   }
 
   async computeFacets(): Promise<FacetCounts> {
+    if (this.prisma.isFallbackMode) {
+      const store = this.prisma.fallbackStore;
+      const pubBooks = store.books.filter(
+        (b) => b.deletedAt === null && b.status === 'published',
+      );
+      const categories = store.categories.map((c) => ({
+        slug: c.slug,
+        name: c.name,
+        count: store.bookCategories.filter(
+          (bc) => bc.categoryId === c.id && pubBooks.some((b) => b.id === bc.bookId),
+        ).length,
+      }));
+      const formatMap = new Map<string, number>();
+      const langMap = new Map<string, number>();
+      for (const b of pubBooks) {
+        formatMap.set(b.format, (formatMap.get(b.format) ?? 0) + 1);
+        langMap.set(b.language, (langMap.get(b.language) ?? 0) + 1);
+      }
+      return {
+        categories,
+        formats: Array.from(formatMap.entries()).map(([format, count]) => ({ format, count })),
+        languages: Array.from(langMap.entries()).map(([language, count]) => ({
+          language,
+          count,
+        })),
+      };
+    }
+
     const [categories, formats, languages] = await Promise.all([
       this.prisma.$queryRaw<Array<{ slug: string; name: string; count: number }>>`
         SELECT c.slug AS "slug", c.name AS "name", COUNT(b.id)::int AS "count"
@@ -402,5 +463,94 @@ export class PostgresSearchRepository implements SearchProvider {
     ]);
 
     return { categories, formats, languages };
+  }
+
+  private async searchFallbackStore(input: SearchQueryInput): Promise<{
+    rows: RawBookSearchRow[];
+    usedTrigramFallback: boolean;
+    didYouMean: string | null;
+  }> {
+    const store = this.prisma.fallbackStore;
+    const now = new Date();
+    const q = (input.q ?? '').trim().toLowerCase();
+    const isbnCandidate = q ? normalizeIsbnCandidate(q) : null;
+
+    const hydrated: RawBookSearchRow[] = store.books
+      .filter((b) => b.deletedAt === null && b.status === 'published')
+      .map((b) => {
+        const authorsJson = store.bookAuthors
+          .filter((ba) => ba.bookId === b.id)
+          .sort((x, y) => x.position - y.position)
+          .map((ba) => {
+            const a = store.authors.find((au) => au.id === ba.authorId)!;
+            return { id: a.id, name: a.name };
+          });
+        const categoriesJson = store.bookCategories
+          .filter((bc) => bc.bookId === b.id)
+          .map((bc) => {
+            const c = store.categories.find((ct) => ct.id === bc.categoryId)!;
+            return { id: c.id, name: c.name, slug: c.slug };
+          });
+        const activeLoansCount = store.loans.filter(
+          (l) => l.bookId === b.id && l.returnedAt === null && l.dueAt > now,
+        ).length;
+
+        let rank = 0;
+        if (isbnCandidate && b.isbn === isbnCandidate) {
+          rank = 1000;
+        } else if (q) {
+          if (b.title.toLowerCase().includes(q)) rank += 10;
+          if ((b.subtitle ?? '').toLowerCase().includes(q)) rank += 6;
+          if (authorsJson.some((a) => a.name.toLowerCase().includes(q))) rank += 5;
+          if (categoriesJson.some((c) => c.name.toLowerCase().includes(q))) rank += 3;
+          if ((b.description ?? '').toLowerCase().includes(q)) rank += 1;
+        }
+
+        return {
+          id: b.id,
+          title: b.title,
+          subtitle: b.subtitle,
+          description: b.description,
+          format: b.format,
+          accessType: b.accessType,
+          copiesTotal: b.copiesTotal,
+          coverKey: b.coverKey,
+          avgRating: b.avgRating,
+          ratingCount: b.ratingCount,
+          readCount: b.readCount,
+          publishedYear: b.publishedYear,
+          language: b.language,
+          createdAt: b.createdAt,
+          rank,
+          authorsJson,
+          categoriesJson,
+          activeLoansCount,
+        };
+      })
+      .filter((row) => {
+        if (q && row.rank <= 0) return false;
+        if (input.categorySlug && !row.categoriesJson?.some((c) => c.slug === input.categorySlug))
+          return false;
+        if (input.format && row.format !== input.format) return false;
+        if (input.language && row.language !== input.language) return false;
+        if (input.yearFrom !== undefined && (row.publishedYear ?? 0) < input.yearFrom) return false;
+        if (input.yearTo !== undefined && (row.publishedYear ?? 9999) > input.yearTo) return false;
+        if (input.minRating !== undefined && row.avgRating < input.minRating) return false;
+        return true;
+      });
+
+    hydrated.sort((a, b) => {
+      if (input.sort === 'rating') return b.avgRating - a.avgRating || b.id.localeCompare(a.id);
+      if (input.sort === 'popularity') return b.readCount - a.readCount || b.id.localeCompare(a.id);
+      if (input.sort === 'newest' || !q)
+        return b.createdAt.getTime() - a.createdAt.getTime() || b.id.localeCompare(a.id);
+      return b.rank - a.rank || b.id.localeCompare(a.id);
+    });
+
+    return {
+      rows: hydrated.slice(0, input.limit + 1),
+      usedTrigramFallback: false,
+      didYouMean: null,
+    };
   }
 }

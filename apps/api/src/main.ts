@@ -2,6 +2,7 @@ import { BadRequestException, INestApplication, RequestMethod, ValidationPipe } 
 import { NestFactory } from '@nestjs/core';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import cookieParser from 'cookie-parser';
+import * as express from 'express';
 import helmet from 'helmet';
 import { AppModule } from './app.module';
 import { AppConfigService } from './config/config.module';
@@ -9,7 +10,14 @@ import { AppConfigService } from './config/config.module';
 export function configureNestApp(app: INestApplication): void {
   const config = app.get(AppConfigService);
 
-  app.use(helmet());
+  // Allow framing same-origin PDF/EPUB streams inside the browser reader page
+  app.use(
+    helmet({
+      frameguard: { action: 'sameorigin' },
+      contentSecurityPolicy: false,
+    }),
+  );
+  app.use('/api/v1/files/upload', express.raw({ type: '*/*', limit: '210mb' }));
   app.use(cookieParser());
 
   app.enableCors({

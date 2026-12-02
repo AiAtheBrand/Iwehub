@@ -2,6 +2,8 @@
   "name": "@iwehub/api",
   "version": "1.0.0",
   "private": true,
+  "main": "dist/serverless.js",
+  "types": "./serverless-types.d.ts",
   "scripts": {
     "dev": "nest start --watch",
     "build": "nest build",

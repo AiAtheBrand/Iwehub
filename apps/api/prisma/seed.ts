@@ -1,5 +1,17 @@
 import { PrismaClient, UserRole, BookStatus, FileStatus, BookFormat, BookAccessType } from '@prisma/client';
 import * as argon2 from 'argon2';
+import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
+
+for (const envPath of [resolve(process.cwd(), '.env'), resolve(process.cwd(), '../../.env')]) {
+  if (existsSync(envPath)) {
+    try {
+      process.loadEnvFile?.(envPath);
+    } catch {
+      // Fall back to process.env
+    }
+  }
+}
 
 const prisma = new PrismaClient();
 

@@ -30,7 +30,11 @@ import { UsersModule } from './modules/users/users.service';
 @Module({})
 export class AppModule implements NestModule {
   static register(options?: { enableBackgroundWorkers?: boolean }): DynamicModule {
-    const enableWorkers = options?.enableBackgroundWorkers ?? process.env.NODE_ENV !== 'test';
+    const redisEnabled =
+      process.env.REDIS_ENABLED !== undefined
+        ? process.env.REDIS_ENABLED === 'true'
+        : process.env.NODE_ENV !== 'test';
+    const enableWorkers = options?.enableBackgroundWorkers ?? (process.env.NODE_ENV !== 'test' && redisEnabled);
 
     const workerImports = enableWorkers
       ? [

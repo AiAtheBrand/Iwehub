@@ -8,7 +8,7 @@ export class CacheService implements OnModuleDestroy {
   private memoryStore = new Map<string, { value: string; expiresAt: number }>();
 
   constructor(private readonly config: AppConfigService) {
-    if (this.config.env.NODE_ENV !== 'test') {
+    if (this.config.env.NODE_ENV !== 'test' && this.config.env.REDIS_ENABLED) {
       this.redis = new Redis({
         host: this.config.env.REDIS_HOST,
         port: this.config.env.REDIS_PORT,
